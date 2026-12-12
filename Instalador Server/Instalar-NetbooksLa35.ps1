@@ -1,0 +1,431 @@
+﻿#requires -RunAsAdministrator
+<#
+.SYNOPSIS
+    Instalador de NetbooksLa35 para Windows Server.
+
+.DESCRIPTION
+    Deja funcionando la aplicación Python + MySQL/MariaDB de NetbooksLa35:
+    verifica privilegios, resuelve el código fuente, instala/verifica Python y
+    MySQL, crea la base y su usuario, copia la app, genera el .env con una
+    contraseña aleatoria, la deja corriendo al iniciar Windows, abre el puerto
+    en el firewall, crea accesos directos y comprueba que responda.
+
+    Es idempotente: se puede volver a ejecutar sin duplicar datos ni romper la base.
+
+.PARAMETER SourceDir
+    Carpeta con el código del proyecto (debe contener server.py).
+    Por defecto usa la carpeta del propio script.
+
+.PARAMETER SkipSeed
+    No carga los datos de demostración de las semillas MySQL.
+
+.PARAMETER Port
+    Puerto HTTP de la aplicación (por defecto 8000).
+
+.PARAMETER InstallDir
+    Carpeta de instalación (por defecto C:\Program Files\NetbooksLa35).
+
+.PARAMETER MysqlRootPassword
+    Contraseña del usuario root de MySQL. Si está vacía se prueba sin contraseña.
+
+.PARAMETER PythonInstaller
+    Ruta a un instalador oficial de Python (.exe) si no hay winget en el servidor.
+
+.PARAMETER MysqlInstaller
+    Ruta a un MSI de MariaDB/MySQL si no hay winget en el servidor.
+
+.EXAMPLE
+    powershell -ExecutionPolicy Bypass -File .\Instalar-NetbooksLa35.ps1
+
+.EXAMPLE
+    .\Instalar-NetbooksLa35.ps1 -SourceDir "D:\app" -Port 8000 -MysqlRootPassword "clave"
+#>
+[CmdletBinding()]
+param(
+    [string]$SourceDir = "",
+    [switch]$SkipSeed,
+    [int]$Port = 8000,
+    [string]$InstallDir = "C:\Program Files\NetbooksLa35",
+    [string]$MysqlRootPassword = "",
+    [string]$PythonInstaller = "",
+    [string]$MysqlInstaller = ""
+)
+
+$ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
+
+# --------------------------------------------------------------------------
+# Constantes y registro
+# --------------------------------------------------------------------------
+$AppName = "NetbooksLa35"
+$DataDir = Join-Path $env:ProgramData $AppName
+$LogDir = Join-Path $DataDir "logs"
+$LogFile = Join-Path $LogDir ("instalacion-" + (Get-Date -Format "yyyyMMdd-HHmmss") + ".log")
+$TaskName = "NetbooksLa35"
+$PasswordFile = Join-Path $DataDir "mysql-password.txt"
+$LauncherFile = Join-Path $DataDir "iniciar-app.cmd"
+
+New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
+
+function Write-Log {
+    param([string]$Mensaje, [string]$Nivel = "INFO")
+    $linea = "[{0}] {1,-5} {2}" -f (Get-Date -Format "HH:mm:ss"), $Nivel, $Mensaje
+    Write-Host $linea
+    Add-Content -Path $LogFile -Value $linea -Encoding UTF8
+}
+
+function New-Secreto {
+    param([int]$Largo = 24)
+    $caracteres = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    $bytes = New-Object byte[] $Largo
+    $rng.GetBytes($bytes)
+    $texto = ""
+    foreach ($b in $bytes) { $texto += $caracteres[$b % $caracteres.Length] }
+    return $texto
+}
+
+# --------------------------------------------------------------------------
+# 1. Privilegios
+# --------------------------------------------------------------------------
+$identidad = [Security.Principal.WindowsIdentity]::GetCurrent()
+$principal = New-Object Security.Principal.WindowsPrincipal($identidad)
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw "Este instalador debe ejecutarse como Administrador."
+}
+Write-Log "Instalación de $AppName iniciada por $($identidad.Name)."
+
+# --------------------------------------------------------------------------
+# 2. Código fuente
+# --------------------------------------------------------------------------
+function Resolve-SourceDir {
+    param([string]$Indicada)
+    $bases = @()
+    if ($Indicada) { $bases += $Indicada }
+    if ($PSScriptRoot) { $bases += $PSScriptRoot }
+    if ($PWD) { $bases += $PWD.Path }
+    foreach ($base in $bases) {
+        if (-not $base) { continue }
+        $carpeta = $base
+        for ($nivel = 0; $nivel -lt 3 -and $carpeta; $nivel++) {
+            if ((Test-Path (Join-Path $carpeta "server.py")) -and (Test-Path (Join-Path $carpeta "database\mysql\esquema_mysql.sql"))) {
+                return (Resolve-Path $carpeta).Path
+            }
+            $carpeta = Split-Path $carpeta -Parent
+        }
+    }
+    throw "No se encontró el código del proyecto. Pasá -SourceDir con la carpeta que contiene server.py y database\mysql\esquema_mysql.sql."
+}
+
+$Origen = Resolve-SourceDir $SourceDir
+Write-Log "Código fuente: $Origen"
+
+# --------------------------------------------------------------------------
+# 3. Python
+# --------------------------------------------------------------------------
+function Actualizar-Path {
+    $machine = [Environment]::GetEnvironmentVariable("Path", "Machine")
+    $user = [Environment]::GetEnvironmentVariable("Path", "User")
+    $env:Path = "$machine;$user"
+}
+
+function Buscar-Python {
+    # Se descarta el alias de la Microsoft Store (WindowsApps): es por usuario y
+    # la tarea programada corre como SYSTEM, donde ese alias no funciona.
+    $comando = Get-Command python.exe -ErrorAction SilentlyContinue
+    if ($comando -and $comando.Source -notlike "*\WindowsApps\*") { return $comando.Source }
+    $patrones = @(
+        "C:\Program Files\Python*\python.exe",
+        "C:\Program Files (x86)\Python*\python.exe",
+        (Join-Path $env:LOCALAPPDATA "Programs\Python\Python*\python.exe"),
+        (Join-Path $env:LOCALAPPDATA "Python\pythoncore-*\python.exe")
+    )
+    foreach ($patron in $patrones) {
+        $encontrado = Get-ChildItem -Path $patron -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+        if ($encontrado) { return $encontrado.FullName }
+    }
+    return $null
+}
+
+function Version-Python {
+    param([string]$Exe)
+    if (-not $Exe) { return [version]"0.0" }
+    $texto = & $Exe -c "import sys; print('%d.%d' % sys.version_info[:2])" 2>$null
+    if (-not $texto) { return [version]"0.0" }
+    try { return [version](($texto | Select-Object -First 1).Trim()) } catch { return [version]"0.0" }
+}
+
+$Python = Buscar-Python
+if ((Version-Python $Python) -lt [version]"3.10") {
+    Write-Log "Python 3.10 o superior no encontrado. Instalando..." "WARN"
+    if ($PythonInstaller -and (Test-Path $PythonInstaller)) {
+        Start-Process -FilePath $PythonInstaller -ArgumentList "/quiet InstallAllUsers=1 PrependPath=1 Include_test=0" -Wait
+    } elseif (Get-Command winget -ErrorAction SilentlyContinue) {
+        $busqueda = & winget search --query "Python 3.12" --source winget --accept-source-agreements 2>&1 | Out-String
+        $id = ($busqueda -split "`r?`n" | ForEach-Object { if ($_ -match "(Python\.Python\.3\.\d+)") { $matches[1] } } | Select-Object -First 1)
+        if (-not $id) { throw "No se encontró un paquete de Python en winget. Instalá Python 3.10+ manualmente o pasá -PythonInstaller." }
+        & winget install --id $id -e --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
+        Actualizar-Path
+    } else {
+        throw "Falta Python 3.10 o superior y no hay winget. Instalalo manualmente o pasá -PythonInstaller con el instalador oficial."
+    }
+    $Python = Buscar-Python
+}
+$VersionPython = Version-Python $Python
+if ($VersionPython -lt [version]"3.10") { throw "No se pudo dejar una versión de Python 3.10 o superior disponible (se encontró: $Python)." }
+Write-Log "Python: $Python (versión $VersionPython)"
+
+# --------------------------------------------------------------------------
+# 4. MySQL / MariaDB
+# --------------------------------------------------------------------------
+function Encontrar-ClienteMysql {
+    $comando = Get-Command mysql.exe -ErrorAction SilentlyContinue
+    if ($comando) { return $comando.Source }
+    $candidatos = @(
+        "C:\xampp\mysql\bin\mysql.exe",
+        "C:\Program Files\MariaDB*\bin\mysql.exe",
+        "C:\Program Files\MySQL\MySQL Server*\bin\mysql.exe"
+    )
+    foreach ($patron in $candidatos) {
+        $encontrado = Get-ChildItem -Path $patron -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($encontrado) { return $encontrado.FullName }
+    }
+    return $null
+}
+
+function Puerto-Abierto {
+    param([int]$Puerto)
+    try {
+        $cliente = New-Object System.Net.Sockets.TcpClient
+        $resultado = $cliente.BeginConnect("127.0.0.1", $Puerto, $null, $null)
+        $abierto = $resultado.AsyncWaitHandle.WaitOne(2000, $false)
+        $cliente.Close()
+        return $abierto
+    } catch { return $false }
+}
+
+function Base-Mysql-Corriendo {
+    if (Puerto-Abierto 3306) { return $true }
+    if (Get-Process mysqld, mariadbd -ErrorAction SilentlyContinue) { return $true }
+    $servicio = Get-Service -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "mysql|mariadb" -and $_.Status -eq "Running" }
+    return [bool]$servicio
+}
+
+if (-not (Base-Mysql-Corriendo)) {
+    Write-Log "MySQL/MariaDB no está corriendo. Intentando instalarlo..." "WARN"
+    if ($MysqlInstaller -and (Test-Path $MysqlInstaller)) {
+        if ($MysqlInstaller -like "*.msi") {
+            Start-Process msiexec.exe -ArgumentList "/i `"$MysqlInstaller`" /qn" -Wait
+        } else {
+            Start-Process -FilePath $MysqlInstaller -ArgumentList "/S" -Wait
+        }
+    } elseif (Get-Command winget -ErrorAction SilentlyContinue) {
+        $busqueda = & winget search --query "MariaDB" --source winget --accept-source-agreements 2>&1 | Out-String
+        $id = ($busqueda -split "`r?`n" | ForEach-Object { if ($_ -match "(MariaDB\.[A-Za-z]+)") { $matches[1] } } | Select-Object -First 1)
+        if (-not $id) { throw "No se encontró MariaDB en winget. Instalá MySQL/MariaDB manualmente o pasá -MysqlInstaller." }
+        & winget install --id $id -e --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
+    } else {
+        throw "No hay MySQL/MariaDB corriendo y no hay winget. Instalalo manualmente o pasá -MysqlInstaller con el MSI."
+    }
+    for ($i = 0; $i -lt 60 -and -not (Base-Mysql-Corriendo); $i++) { Start-Sleep -Seconds 2 }
+}
+if (-not (Base-Mysql-Corriendo)) { throw "MySQL/MariaDB no quedó disponible en el puerto 3306." }
+$Mysql = Encontrar-ClienteMysql
+if (-not $Mysql) { throw "MySQL está corriendo pero no se encontró el cliente mysql.exe." }
+Write-Log "Cliente MySQL: $Mysql"
+
+# --------------------------------------------------------------------------
+# 5. Base de datos y usuario de la app
+# --------------------------------------------------------------------------
+function Invoke-Mysql {
+    param([string]$Sql, [string]$Usuario, [string]$Clave)
+    $cnf = Join-Path $env:TEMP ("nb_mysql_" + [guid]::NewGuid().ToString("N") + ".cnf")
+    $contenido = "[client]`r`nuser=$Usuario`r`npassword=$Clave`r`nhost=127.0.0.1`r`nport=3306`r`n"
+    [System.IO.File]::WriteAllText($cnf, $contenido, [System.Text.Encoding]::ASCII)
+    try {
+        $salida = & $Mysql "--defaults-extra-file=$cnf" "--batch" "--skip-column-names" -e $Sql 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "MySQL: $salida" }
+        return $salida
+    } finally {
+        Remove-Item $cnf -Force -ErrorAction SilentlyContinue
+    }
+}
+
+$rootClaves = @()
+if ($MysqlRootPassword) { $rootClaves += $MysqlRootPassword }
+$rootClaves += ""
+$rootOk = $null
+foreach ($clave in $rootClaves) {
+    try {
+        Invoke-Mysql -Sql "SELECT 1;" -Usuario "root" -Clave $clave | Out-Null
+        $rootOk = $clave
+        break
+    } catch { }
+}
+if ($null -eq $rootOk) {
+    throw "No se pudo entrar a MySQL como root. Pasá -MysqlRootPassword con la contraseña correcta."
+}
+
+if (Test-Path $PasswordFile) {
+    $ClaveApp = (Get-Content $PasswordFile -Raw).Trim()
+} else {
+    $ClaveApp = New-Secreto 24
+    [System.IO.File]::WriteAllText($PasswordFile, $ClaveApp, [System.Text.Encoding]::ASCII)
+}
+if (-not $ClaveApp) { $ClaveApp = New-Secreto 24; [System.IO.File]::WriteAllText($PasswordFile, $ClaveApp, [System.Text.Encoding]::ASCII) }
+
+Invoke-Mysql -Usuario "root" -Clave $rootOk -Sql @"
+CREATE DATABASE IF NOT EXISTS ``netbooksla35`` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER IF NOT EXISTS 'netbooks'@'localhost' IDENTIFIED BY '$ClaveApp';
+ALTER USER 'netbooks'@'localhost' IDENTIFIED BY '$ClaveApp';
+GRANT ALL PRIVILEGES ON ``netbooksla35``.* TO 'netbooks'@'localhost';
+FLUSH PRIVILEGES;
+"@ | Out-Null
+Write-Log "Base netbooksla35 y usuario netbooks listos."
+
+# --------------------------------------------------------------------------
+# 6. Copiar la aplicación
+# --------------------------------------------------------------------------
+if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
+    Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+}
+$procesos = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine -like "*$InstallDir*server.py*" }
+foreach ($p in $procesos) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+
+New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
+robocopy $Origen $InstallDir /E /XD "__pycache__" ".git" ".vercel" ".local" /XF ".env" "*.pyc" /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+if ($LASTEXITCODE -ge 8) { throw "No se pudo copiar la aplicación a $InstallDir (robocopy $LASTEXITCODE)." }
+New-Item -ItemType Directory -Path (Join-Path $InstallDir "storage\danios") -Force | Out-Null
+Write-Log "Aplicación copiada a $InstallDir"
+
+# --------------------------------------------------------------------------
+# 7. Dependencias de Python
+# --------------------------------------------------------------------------
+$env:PYTHONNOUSERSITE = "1"
+& $Python -m pip install --disable-pip-version-check --quiet pymysql
+if ($LASTEXITCODE -ne 0) {
+    Write-Log "pip falló; intentando repararlo con ensurepip..." "WARN"
+    & $Python -m ensurepip --upgrade | Out-Null
+    & $Python -m pip install --disable-pip-version-check --quiet pymysql
+}
+if ($LASTEXITCODE -ne 0) { throw "No se pudo instalar pymysql." }
+& $Python -c "import pymysql" 2>$null
+if ($LASTEXITCODE -ne 0) { throw "pymysql no carga después de instalarlo." }
+Write-Log "Dependencia pymysql instalada."
+
+# --------------------------------------------------------------------------
+# 8. Archivo .env
+# --------------------------------------------------------------------------
+$envTexto = @"
+# Configuración de MySQL/MariaDB generada por el instalador.
+MYSQL_HOST=127.0.0.1
+MYSQL_PORT=3306
+MYSQL_USER=netbooks
+MYSQL_PASSWORD=$ClaveApp
+MYSQL_DATABASE=netbooksla35
+"@
+[System.IO.File]::WriteAllText((Join-Path $InstallDir ".env"), $envTexto + "`r`n", [System.Text.Encoding]::ASCII)
+# El .env y la contraseña de MySQL solo deben leerlos SYSTEM y los administradores.
+# Se usan SID (*S-1-5-18 = SYSTEM, *S-1-5-32-544 = Administradores) porque los
+# nombres de grupo cambian según el idioma de Windows.
+$errorPrevio = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+try {
+    & icacls.exe (Join-Path $InstallDir ".env") /inheritance:r /grant:r "*S-1-5-18:(R)" "*S-1-5-32-544:(F)" 2>&1 | Out-Null
+    & icacls.exe $PasswordFile /inheritance:r /grant:r "*S-1-5-18:(R)" "*S-1-5-32-544:(F)" 2>&1 | Out-Null
+} catch {
+    Write-Log "No se pudieron restringir los permisos del .env: $($_.Exception.Message)" "WARN"
+} finally {
+    $ErrorActionPreference = $errorPrevio
+}
+Write-Log "Archivo .env generado."
+
+# --------------------------------------------------------------------------
+# 9. Esquema, migraciones y datos iniciales
+# --------------------------------------------------------------------------
+Push-Location $InstallDir
+try {
+    $argumentos = @((Join-Path $InstallDir "database\crear_base.py"))
+    if ($SkipSeed) { $argumentos += "--sin-demo" }
+    & $Python @argumentos
+    if ($LASTEXITCODE -ne 0) { throw "Falló la creación de la base (crear_base.py)." }
+} finally {
+    Pop-Location
+}
+Write-Log "Esquema, migraciones y datos iniciales aplicados."
+
+# --------------------------------------------------------------------------
+# 10. Arranque automático (Tarea Programada)
+# --------------------------------------------------------------------------
+$cmdLauncher = "@echo off`r`nset PYTHONNOUSERSITE=1`r`ncd /d `"$InstallDir`"`r`n`"$Python`" server.py --host 0.0.0.0 --port $Port >> `"$LogDir\app.log`" 2>&1`r`n"
+[System.IO.File]::WriteAllText($LauncherFile, $cmdLauncher, [System.Text.Encoding]::ASCII)
+
+$accion = New-ScheduledTaskAction -Execute "cmd.exe" -Argument "/c `"$LauncherFile`"" -WorkingDirectory $InstallDir
+$disparador = New-ScheduledTaskTrigger -AtStartup
+$principalTarea = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
+$configuracion = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero)
+Register-ScheduledTask -TaskName $TaskName -Action $accion -Trigger $disparador -Principal $principalTarea -Settings $configuracion -Description "Servidor de la aplicación NetbooksLa35" -Force | Out-Null
+Start-ScheduledTask -TaskName $TaskName
+Write-Log "Tarea programada '$TaskName' creada (inicio automático al arrancar Windows) y ejecutada."
+
+# --------------------------------------------------------------------------
+# 11. Firewall
+# --------------------------------------------------------------------------
+try {
+    $regla = "NetbooksLa35 (TCP $Port)"
+    if (-not (Get-NetFirewallRule -DisplayName $regla -ErrorAction SilentlyContinue)) {
+        New-NetFirewallRule -DisplayName $regla -Direction Inbound -Protocol TCP -LocalPort $Port -Action Allow -Profile Any | Out-Null
+        Write-Log "Regla de firewall creada para el puerto $Port."
+    } else {
+        Write-Log "La regla de firewall ya existía."
+    }
+} catch {
+    Write-Log "No se pudo crear la regla de firewall: $($_.Exception.Message)" "WARN"
+}
+
+# --------------------------------------------------------------------------
+# 12. Accesos directos
+# --------------------------------------------------------------------------
+try {
+    $url = "http://localhost:$Port/"
+    $shell = New-Object -ComObject WScript.Shell
+    foreach ($carpeta in @([Environment]::GetFolderPath("CommonDesktopDirectory"), (Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs"))) {
+        if (-not (Test-Path $carpeta)) { continue }
+        $lnk = $shell.CreateShortcut((Join-Path $carpeta "NetbooksLa35.lnk"))
+        $lnk.TargetPath = $url
+        $lnk.Description = "Abrir NetbooksLa35"
+        $lnk.Save()
+    }
+    Write-Log "Accesos directos creados."
+} catch {
+    Write-Log "No se pudieron crear los accesos directos: $($_.Exception.Message)" "WARN"
+}
+
+# --------------------------------------------------------------------------
+# 13. Comprobación final
+# --------------------------------------------------------------------------
+$ok = $false
+for ($i = 1; $i -le 30; $i++) {
+    Start-Sleep -Seconds 2
+    try {
+        $respuesta = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/api/estado" -UseBasicParsing -TimeoutSec 5
+        if ($respuesta.StatusCode -eq 200) { $ok = $true; break }
+    } catch { }
+}
+if (-not $ok) {
+    Write-Log "La aplicación no respondió. Revisá $LogDir\app.log" "ERROR"
+    throw "Health check fallido en http://127.0.0.1:$Port/api/estado. Revisá el log de la app."
+}
+
+$ip = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notlike "127.*" -and $_.IPAddress -notlike "169.254.*" } | Select-Object -First 1).IPAddress
+Write-Log "Health check OK en http://127.0.0.1:$Port/api/estado"
+Write-Host ""
+Write-Host "================== INSTALACIÓN COMPLETA =================="
+Write-Host " Instalación : $InstallDir"
+Write-Host " Log         : $LogFile"
+Write-Host " URL local   : http://localhost:$Port/"
+if ($ip) { Write-Host " URL LAN     : http://${ip}:$Port/" }
+Write-Host " Servicio    : Tarea programada '$TaskName' (inicio automático)"
+Write-Host " Credenciales: usuario admin, la contraseña del administrador"
+Write-Host " Datos/logs  : $DataDir"
+Write-Host "=========================================================="

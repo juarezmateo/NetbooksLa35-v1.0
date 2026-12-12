@@ -1,0 +1,11 @@
+cd "C:\Instaladores\NetbooksLa35"
+powershell -ExecutionPolicy Bypass -File .\Instalar-NetbooksLa35.ps1
+
+# Si root de MySQL tiene contraseña
+.\Instalar-NetbooksLa35.ps1 -MysqlRootPassword "tu-clave"
+
+# Si el servidor no tiene winget: indicar instaladores locales
+.\Instalar-NetbooksLa35.ps1 -PythonInstaller "C:\Instaladores\python-3.12-amd64.exe" -MysqlInstaller "C:\Instaladores\mariadb.msi"
+
+# Otro puerto o carpeta
+.\Instalar-NetbooksLa35.ps1 -Port 8080 -InstallDir "D:\NetbooksLa35"
