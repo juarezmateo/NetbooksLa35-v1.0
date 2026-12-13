@@ -616,7 +616,7 @@ def main(argv: list[str] | None = None) -> int:
         description="Servidor local de NetbooksLa35 con MySQL/MariaDB."
     )
     parser.add_argument("--host", default="127.0.0.1", help="Interfaz de escucha (por defecto 127.0.0.1).")
-    parser.add_argument("--port", type=int, default=8000, help="Puerto (por defecto 8000).")
+    parser.add_argument("--port", type=int, default=8052, help="Puerto (por defecto 8052).")
     parser.add_argument("--sin-demo", action="store_true", help="Crear la base sin préstamos de demostración.")
     parser.add_argument("--abrir", action="store_true", help="Abrir el navegador al iniciar.")
     args = parser.parse_args(argv)

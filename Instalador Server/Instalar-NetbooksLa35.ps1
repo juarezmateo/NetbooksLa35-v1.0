@@ -20,7 +20,7 @@
     No carga los datos de demostración de las semillas MySQL.
 
 .PARAMETER Port
-    Puerto HTTP de la aplicación (por defecto 8000).
+    Puerto HTTP de la aplicación (por defecto 8052).
 
 .PARAMETER InstallDir
     Carpeta de instalación (por defecto C:\Program Files\NetbooksLa35).
@@ -38,13 +38,13 @@
     powershell -ExecutionPolicy Bypass -File .\Instalar-NetbooksLa35.ps1
 
 .EXAMPLE
-    .\Instalar-NetbooksLa35.ps1 -SourceDir "D:\app" -Port 8000 -MysqlRootPassword "clave"
+    .\Instalar-NetbooksLa35.ps1 -SourceDir "D:\app" -Port 8052 -MysqlRootPassword "clave"
 #>
 [CmdletBinding()]
 param(
     [string]$SourceDir = "",
     [switch]$SkipSeed,
-    [int]$Port = 8000,
+    [int]$Port = 8052,
     [string]$InstallDir = "C:\Program Files\NetbooksLa35",
     [string]$MysqlRootPassword = "",
     [string]$PythonInstaller = "",

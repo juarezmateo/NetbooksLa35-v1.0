@@ -34,7 +34,7 @@ Está construido con **HTML5, CSS3, JavaScript tradicional (sin frameworks)** y 
    python server.py
    ```
 
-5. Abrir en el navegador `http://127.0.0.1:8000/` e ingresar con el usuario administrador:
+5. Abrir en el navegador `http://127.0.0.1:8052/` e ingresar con el usuario administrador:
 
    | Campo | Valor |
    |---|---|
