@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prototipo interactivo · NetbooksLa35</title>
+<style>
+:root{--azul:#0b3d6b;--rojo:#b42318;--ok:#1e7b45;--gris:#5b6470;--borde:#d7dde5;--fondo:#f4f6f9}
+*{box-sizing:border-box}body{margin:0;font-family:"Segoe UI",Arial,sans-serif;color:#1d2430;background:var(--fondo);display:flex;min-height:100vh}
+aside{width:230px;background:var(--azul);color:#fff;padding:20px 14px;flex-shrink:0}
+aside h1{font-size:16px;margin:0 0 16px}aside a{display:block;padding:9px 10px;margin:4px 0;color:#fff;text-decoration:none;border-radius:7px;font-size:13.5px}
+aside a.activo{background:#fff;color:var(--azul);font-weight:600}
+main{flex:1;padding:22px 26px;min-width:0}h2{margin:0 0 14px;color:var(--azul);font-size:20px}
+.card{background:#fff;border:1px solid var(--borde);border-radius:10px;padding:16px;margin-bottom:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.stat{border:1px solid var(--borde);border-radius:8px;padding:10px;background:#fff}.stat b{display:block;font-size:22px;color:var(--azul)}.stat span{font-size:12px;color:var(--gris)}
+button{cursor:pointer;border:1px solid var(--borde);background:#fff;padding:7px 12px;border-radius:7px;font-size:13px}
+button.primario{background:var(--azul);color:#fff;border-color:var(--azul)}button.peligro{color:var(--rojo);border-color:#e5b4b0}
+input,select,textarea{font:inherit;padding:7px 9px;border:1px solid var(--borde);border-radius:7px;background:#fff}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{border-bottom:1px solid var(--borde);padding:7px 6px;text-align:left}
+.badge{display:inline-block;font-size:11px;padding:2px 8px;border-radius:20px;background:#eef1f5;margin-left:4px}
+.pendiente{background:#fde8e6;color:var(--rojo)}.reparado{background:#e3f4ea;color:var(--ok)}
+.fila{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}
+.muted{color:var(--gris);font-size:12.5px}label{font-size:13px}
+.lista{max-height:260px;overflow:auto;border:1px solid var(--borde);border-radius:8px;padding:8px;background:#fff}
+.chk{display:flex;gap:6px;align-items:center;font-size:13px;padding:3px 0}
+/* --- estilo de prototipo (distinto de la app v1.0) --- */
+body{background-color:#f3f1fb;background-image:radial-gradient(#d9d4ef 1px,transparent 1px);background-size:22px 22px}
+aside{background:linear-gradient(160deg,#3b2f8f,#6b4fd8)}
+aside a{border:1px dashed rgba(255,255,255,.28)}aside a.activo{border:1px solid #fff}
+.ribbon{display:inline-block;font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;background:#ffd166;color:#3b2f8f;font-weight:700;padding:3px 9px;border-radius:20px;margin-bottom:10px}
+.card{border:1.5px dashed #b9aee6;border-radius:14px;box-shadow:0 4px 0 rgba(107,79,216,.08);transition:transform .12s ease,box-shadow .12s ease}
+.card:hover{transform:translateY(-1px);box-shadow:0 8px 14px rgba(107,79,216,.12)}
+h2{color:#3b2f8f}.stat b{color:#6b4fd8}
+button.primario{background:#6b4fd8;border-color:#6b4fd8}
+#vista{animation:entrar .18s ease}
+@keyframes entrar{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+#toast{position:fixed;right:22px;bottom:22px;display:grid;gap:8px;z-index:50}
+.toast{background:#2b2350;color:#fff;padding:10px 14px;border-radius:10px;font-size:13px;box-shadow:0 6px 16px rgba(0,0,0,.2);animation:subir .18s ease}
+@keyframes subir{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.paso{display:flex;gap:8px;align-items:center;font-size:13px;margin:4px 0}.paso b{display:grid;place-items:center;width:20px;height:20px;border-radius:50%;background:#6b4fd8;color:#fff;font-size:11px}
+</style>
+</head>
+<body>
+<aside>
+  <span class="ribbon">Prototipo funcional</span>
+  <h1>NetbooksLa35</h1>
+  <a href="#/inicio" data-r="inicio">Inicio</a>
+  <a href="#/prestamo" data-r="prestamo">Registrar préstamo</a>
+  <a href="#/devoluciones" data-r="devoluciones">Devoluciones</a>
+  <a href="#/carros" data-r="carros">Carros y notebooks</a>
+  <a href="#/docentes" data-r="docentes">Docentes</a>
+  <a href="#/danos" data-r="danos">Daños</a>
+  <div class="muted" style="color:#c8d6e5;margin-top:18px">Datos de ejemplo guardados en localStorage.</div>
+</aside>
+<main id="vista"></main>
+<div id="toast"></div>
+<script>
+var CARROS=[13,14,19,20,21,22,24,25,26,27,28,29,30,31], ESPECIAL={30:32,31:32};
+var INVENTARIO=[];
+CARROS.forEach(function(c){var n=ESPECIAL[c]||30;for(var i=1;i<=n;i++)INVENTARIO.push('C'+c+'-NB'+String(i).padStart(2,'0'));});
+var CLAVE='proto_netbooksla35_v1';
+function cargar(){
+  var base={docentes:[{id:'doc-05',nombre:'Andrea Molina',curso:'1° A'}],prestamos:[],danios:[]};
+  try{var d=JSON.parse(localStorage.getItem(CLAVE));return d?Object.assign(base,d):base;}catch(e){return base;}
+}
+var S=cargar();
+function guardar(){localStorage.setItem(CLAVE,JSON.stringify(S));}
+function esc(t){return String(t==null?'':t).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+function nb(id){return INVENTARIO.indexOf(id)>=0;}
+function prestada(id){return S.prestamos.some(function(p){return p.notebookId===id;});}
+function disponible(){return INVENTARIO.filter(function(id){return !prestada(id);});}
+function uid(p){return p+'-'+Math.random().toString(36).slice(2,8);}
+function toast(t){var c=document.createElement('div');c.className='toast';c.textContent=t;document.getElementById('toast').appendChild(c);setTimeout(function(){c.remove();},2600);}
+function docente(id){return S.docentes.find(function(d){return d.id===id;});}
+function pendiente(d){return d.estado!=='reparado';}
+
+function inicio(){
+  var pend=S.danios.filter(pendiente).length;
+  return '<h2>Inicio</h2><div class="grid">'+
+    '<div class="stat"><b>'+INVENTARIO.length+'</b><span>Notebooks</span></div>'+
+    '<div class="stat"><b>'+CARROS.length+'</b><span>Carros</span></div>'+
+    '<div class="stat"><b>'+disponible().length+'</b><span>Disponibles</span></div>'+
+    '<div class="stat"><b>'+S.prestamos.length+'</b><span>Prestadas</span></div>'+
+    '<div class="stat"><b>'+pend+'</b><span>Daños pendientes</span></div></div>'+
+    '<div class="card"><b>Actividad reciente</b><p class="muted">'+
+    ([].concat(S.prestamos.slice(-3).map(function(p){return 'Préstamo de '+p.notebookId+' a '+(docente(p.docenteId)||{}).nombre;}),S.danios.slice(-3).map(function(d){return 'Daño en '+d.notebookId;})).slice(-6).join(' · ')||'Sin actividad todavía.')+
+    '</p></div>'+
+    '<div class="card"><b>Guía rápida</b><div class="paso"><b>1</b> Agregá un docente en la sección Docentes.</div>' +
+    '<div class="paso"><b>2</b> Registrá un préstamo de notebooks.</div>' +
+    '<div class="paso"><b>3</b> Cargá un daño y marcalo reparado.</div>' +
+    '<p class="muted" style="margin-top:10px">Esto es un prototipo: los datos viven solo en este navegador (localStorage), no en la base real.</p></div>' +
+    '<div class="card"><button onclick="exportar()">Exportar datos (JSON)</button> <button class="peligro" onclick="reiniciar()">Reiniciar datos del prototipo</button></div>';
+}
+function reiniciar(){if(confirm('¿Borrar los datos guardados en localStorage?')){localStorage.removeItem(CLAVE);S=cargar();render();toast('Datos del prototipo reiniciados.');}}
+
+function prestamo(){
+  var opts=S.docentes.map(function(d){return '<option value="'+esc(d.id)+'">'+esc(d.nombre)+' · '+esc(d.curso)+'</option>';}).join('');
+  var libre=disponible();
+  var lista=libre.slice(0,40).map(function(id){return '<label class="chk"><input type="checkbox" value="'+id+'" data-nb> '+id+'</label>';}).join('');
+  return '<h2>Registrar préstamo</h2><div class="card"><div class="fila"><label>Docente <select id="p-doc">'+opts+'</select></label></div>'+
+    '<p class="muted">Elegí equipos disponibles ('+libre.length+' disponibles).</p><div class="lista">'+lista+'</div>'+
+    '<div class="fila" style="margin-top:12px"><button class="primario" onclick="confirmar()">Confirmar préstamo</button><span id="p-msg" class="muted"></span></div></div>';
+}
+function confirmar(){
+  var doc=document.getElementById('p-doc').value;
+  var marcadas=Array.from(document.querySelectorAll('[data-nb]:checked')).map(function(c){return c.value;});
+  var msg=document.getElementById('p-msg');
+  if(!marcadas.length){msg.textContent='Seleccioná al menos una notebook.';return;}
+  marcadas.forEach(function(id){S.prestamos.push({id:uid('P'),notebookId:id,docenteId:doc,fecha:new Date().toISOString()});});
+  guardar();toast('Préstamo registrado: '+marcadas.length+' equipo(s).');location.hash='#/carros';
+}
+
+function carros(){
+  var abierto=location.hash.split('/')[2];
+  if(!abierto){
+    return '<h2>Carros y notebooks</h2><div class="card"><table><thead><tr><th>Carro</th><th>Equipos</th><th>Disponibles</th><th>Prestadas</th><th>Daños pendientes</th></tr></thead><tbody>'+
+      CARROS.map(function(c){var nbs=INVENTARIO.filter(function(id){return id.indexOf('C'+c+'-')===0;});var disp=nbs.filter(function(id){return !prestada(id);}).length;
+      var dan=nbs.filter(function(id){return S.danios.some(function(d){return d.notebookId===id&&pendiente(d);});}).length;
+      return '<tr><td><a href="#/carros/'+c+'">Carro '+c+'</a></td><td>'+nbs.length+'</td><td>'+disp+'</td><td>'+(nbs.length-disp)+'</td><td>'+(dan||'')+'</td></tr>';}).join('')+'</tbody></table></div>';
+  }
+  var c=Number(abierto);var nbs=INVENTARIO.filter(function(id){return id.indexOf('C'+c+'-')===0;});
+  return '<h2>Carro '+c+'</h2><p class="muted"><a href="#/carros">← Volver a carros</a></p><div class="card"><table><thead><tr><th>Notebook</th><th>Estado</th><th>Docente</th></tr></thead><tbody>'+
+    nbs.map(function(id){var p=S.prestamos.filter(function(x){return x.notebookId===id;}).pop();return '<tr><td>'+id+'</td><td>'+(p?'<span class="badge pendiente">Prestada</span>':'<span class="badge reparado">Disponible</span>')+'</td><td>'+(p?esc((docente(p.docenteId)||{}).nombre||''):'—')+'</td></tr>';}).join('')+'</tbody></table></div>';
+}
+
+function docentes(){
+  var filas=S.docentes.map(function(d){
+    var pr=S.prestamos.filter(function(p){return p.docenteId===d.id;}).length;
+    var dan=S.danios.filter(function(x){return x.docenteId===d.id&&pendiente(x);}).length;
+    return '<tr><td>'+esc(d.nombre)+'</td><td>'+esc(d.curso)+'</td><td>'+pr+'</td><td>'+(dan?'<span class="badge pendiente">'+dan+' daño pendiente</span>':'')+'</td><td><button class="peligro" onclick="eliminarDocente(\''+d.id+'\')">Eliminar</button></td></tr>';
+  }).join('');
+  return '<h2>Docentes</h2><div class="card"><table><thead><tr><th>Nombre</th><th>Curso</th><th>Préstamos</th><th>Alerta</th><th>Acciones</th></tr></thead><tbody>'+filas+'</tbody></table></div>'+
+    '<div class="card"><b>Nuevo docente</b><div class="fila"><input id="d-nom" placeholder="Nombre y apellido"><input id="d-cur" placeholder="Curso (ej. 2° B)"><button class="primario" onclick="agregarDocente()">Agregar</button></div></div>';
+}
+function agregarDocente(){
+  var n=document.getElementById('d-nom').value.trim(), c=document.getElementById('d-cur').value.trim();
+  if(!n){return;}
+  S.docentes.push({id:uid('doc'),nombre:n,curso:c||'Sin curso'});guardar();render();toast('Docente agregado: '+n);
+}
+
+function danos(){
+  var opts=INVENTARIO.slice(0,80).map(function(id){return '<option>'+id+'</option>';}).join('');
+  var docopts=S.docentes.map(function(d){return '<option value="'+esc(d.id)+'">'+esc(d.nombre)+'</option>';}).join('')+'<option value="">Administrador / taller</option>';
+  var cards=S.danios.slice().reverse().map(function(d){
+    return '<div class="card"><b>'+esc(d.notebookId)+'</b> <span class="badge '+(pendiente(d)?'pendiente':'reparado')+'">'+(pendiente(d)?'Pendiente':'Reparado')+'</span>'+
+      '<div class="muted">'+esc(d.descripcion)+' · Responsable: '+esc(d.responsable||'Administrador / taller')+' · '+esc(d.fecha.slice(0,10))+'</div>'+
+      (pendiente(d)?'<div class="fila"><button onclick="reparar(\''+d.id+'\')">Marcar reparado</button></div>':'')+'</div>';
+  }).join('')||'<p class="muted">Sin daños registrados.</p>';
+  return '<h2>Daños</h2><div class="card"><b>Registrar daño</b><div class="fila"><select id="n-nb">'+opts+'</select><select id="n-resp">'+docopts+'</select></div>'+
+    '<div class="fila"><input id="n-desc" style="flex:1" placeholder="Descripción (mínimo 10 caracteres)"><button class="primario" onclick="agregarDano()">Guardar daño</button><span id="n-msg" class="muted"></span></div></div>'+cards+'<div class="card"><a href="#/carros">Ver notebook en el carro →</a></div>';
+}
+function agregarDano(){
+  var d=document.getElementById('n-desc').value.trim();
+  if(d.length<10){document.getElementById('n-msg').textContent='La descripción debe tener al menos 10 caracteres.';return;}
+  var respId=document.getElementById('n-resp').value;
+  S.danios.push({id:uid('dan'),notebookId:document.getElementById('n-nb').value,descripcion:d,responsable:respId?(docente(respId)||{}).nombre:'Administrador / taller',docenteId:respId||null,estado:'pendiente',fecha:new Date().toISOString()});
+  guardar();render();toast('Daño registrado en '+document.getElementById('n-nb').value+'.');
+}
+function reparar(id){S.danios.forEach(function(d){if(d.id===id){d.estado='reparado';d.reparadoEn=new Date().toISOString();}});guardar();render();toast('Daño marcado como reparado.');}
+
+function devoluciones(){
+  var filas=S.prestamos.map(function(p){return '<tr><td>'+esc(p.notebookId)+'</td><td>'+esc((docente(p.docenteId)||{}).nombre||'')+'</td><td>'+esc(p.fecha.slice(0,10))+'</td><td><button class="primario" onclick="devolver(\''+p.id+'\')">Devolver</button></td></tr>';}).join('');
+  return '<h2>Devoluciones</h2><div class="card">'+(filas?'<table><thead><tr><th>Notebook</th><th>Docente</th><th>Desde</th><th></th></tr></thead><tbody>'+filas+'</tbody></table>':'<p class="muted">No hay equipos prestados.</p>')+'</div>';
+}
+function devolver(id){S.prestamos=S.prestamos.filter(function(p){return p.id!==id;});guardar();render();toast('Equipo devuelto al taller.');}
+function eliminarDocente(id){if(S.prestamos.some(function(p){return p.docenteId===id;})){toast('No se puede eliminar: tiene equipos sin devolver.');return;}S.docentes=S.docentes.filter(function(d){return d.id!==id;});S.danios.forEach(function(d){if(d.docenteId===id){d.docenteId=null;d.responsable='Administrador / taller';}});guardar();render();toast('Docente eliminado.');}
+function exportar(){var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(S,null,2)],{type:'application/json'}));a.download='prototipo-datos.json';a.click();toast('Datos exportados en JSON.');}
+var RUTAS={inicio:inicio,prestamo:prestamo,devoluciones:devoluciones,carros:carros,docentes:docentes,danos:danos};
+function ruta(){return (location.hash||'#/inicio').replace(/^#\/?/,'').split('/')[0]||'inicio';}
+function render(){
+  var r=ruta();
+  document.getElementById('vista').innerHTML=(RUTAS[r]||inicio)();
+  Array.from(document.querySelectorAll('aside a')).forEach(function(a){a.classList.toggle('activo',a.dataset.r===r);});
+}
+window.addEventListener('hashchange',render);
+render();
+</script>
+</body>
+</html>
