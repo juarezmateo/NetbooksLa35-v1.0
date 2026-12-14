@@ -39,6 +39,36 @@ button.primario{background:#6b4fd8;border-color:#6b4fd8}
 .toast{background:#2b2350;color:#fff;padding:10px 14px;border-radius:10px;font-size:13px;box-shadow:0 6px 16px rgba(0,0,0,.2);animation:subir .18s ease}
 @keyframes subir{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 .paso{display:flex;gap:8px;align-items:center;font-size:13px;margin:4px 0}.paso b{display:grid;place-items:center;width:20px;height:20px;border-radius:50%;background:#6b4fd8;color:#fff;font-size:11px}
+/* --- identidad institucional: rojo, negro y dorado --- */
+:root{--rojo:#c62828;--negro:#171717;--oro:#f2c14e;--crema:#fff8ef}
+body{background-color:var(--crema);background-image:radial-gradient(rgba(242,193,78,.35) 1px,transparent 1px);background-size:24px 24px;color:#1d1d1d}
+aside{background:linear-gradient(170deg,#171717,#2a2222 70%,#3a1f1f);border-right:3px solid var(--oro)}
+aside a{border:1px solid rgba(242,193,78,.25);color:#f5eee2}
+aside a:hover{border-color:var(--oro)}
+aside a.activo{background:var(--oro);color:#171717;border-color:var(--oro);font-weight:700}
+aside h1{color:#fff;letter-spacing:.02em}
+.ribbon{background:var(--rojo);color:#fff}
+h2{color:var(--negro);font-size:22px;border-left:5px solid var(--rojo);padding-left:10px}
+.card{background:#fff;border:1px solid #eee1cc;border-radius:14px;box-shadow:0 6px 18px rgba(23,23,23,.06)}
+.card:hover{box-shadow:0 10px 24px rgba(23,23,23,.1)}
+.stat{border:1px solid #eee1cc;border-top:4px solid var(--oro);border-radius:10px;background:linear-gradient(180deg,#fff,#fffdf8)}
+.stat b{color:var(--rojo);font-size:24px}
+button{border:1px solid #e3d6bf;background:#fff;border-radius:8px}
+button:hover{border-color:var(--oro);background:#fffdf5}
+button.primario{background:var(--rojo);border-color:var(--rojo);color:#fff;font-weight:600}
+button.primario:hover{background:#a81f1f}
+button.peligro{color:var(--rojo);border-color:#eec1c1;background:#fff}
+.badge{background:#f6efe2}.badge.pendiente{background:#fde8e6;color:var(--rojo)}.badge.reparado{background:#fdf3d8;color:#7a5a00}
+table th{background:#fbf3e6;color:#5b4a2b;font-weight:600}
+input,select,textarea{border:1px solid #e3d6bf;background:#fff}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--oro);border-color:var(--oro)}
+.lista{border:1px solid #eee1cc}
+.toast{background:var(--negro);border-left:4px solid var(--oro)}
+.hero{background:linear-gradient(120deg,var(--rojo),#7f1414 60%,var(--negro));color:#fff;border-radius:16px;padding:24px 26px;margin-bottom:18px;box-shadow:0 10px 26px rgba(198,40,40,.25)}
+.hero h1{margin:0 0 6px;font-size:26px;letter-spacing:.01em}
+.hero p{margin:0;color:#ffe9c7;font-size:14px}
+.hero .chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.hero .chip{background:rgba(255,255,255,.12);border:1px solid rgba(242,193,78,.5);color:#fff;font-size:12px;padding:4px 10px;border-radius:20px}
 </style>
 </head>
 <body>
@@ -77,7 +107,10 @@ function pendiente(d){return d.estado!=='reparado';}
 
 function inicio(){
   var pend=S.danios.filter(pendiente).length;
-  return '<h2>Inicio</h2><div class="grid">'+
+  return '<div class="hero"><h1>Control total de las netbooks del taller</h1>' +
+    '<p>Préstamos, devoluciones y daños en un solo lugar, con historial que nunca se pierde.</p>' +
+    '<div class="chips"><span class="chip">Préstamos por carro</span><span class="chip">Daños con fotos</span><span class="chip">Alertas por docente</span><span class="chip">Respaldo completo</span></div></div>' +
+    '<h2>Inicio</h2><div class="grid">'+
     '<div class="stat"><b>'+INVENTARIO.length+'</b><span>Notebooks</span></div>'+
     '<div class="stat"><b>'+CARROS.length+'</b><span>Carros</span></div>'+
     '<div class="stat"><b>'+disponible().length+'</b><span>Disponibles</span></div>'+
