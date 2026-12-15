@@ -376,5 +376,5 @@ Se verificó con el servidor `server.py` y MySQL/MariaDB de XAMPP:
 
 ---
 
-**Versión:** 1.7.5  
+**Versión:** 1.0  
 **Institución:** Escuela Técnica N.º 35 Ing. Eduardo Latzina — Taller de Espacios Digitales

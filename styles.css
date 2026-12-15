@@ -1995,4 +1995,9 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
 .dano-anulado-motivo { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; color: #5b6470; margin: 6px 0; }
 
 /* Crédito del autor en el pie de la app y del acceso */
-.sidebar-credit { margin: 0; text-align: center; font-size: 10.5px; line-height: 1.4; color: rgba(255, 255, 255, .42); letter-spacing: .02em; }.login-credit { margin-top: 6px; }
+.sidebar-credit { margin: 0; text-align: center; font-size: 10.5px; line-height: 1.4; color: rgba(255, 255, 255, .42); letter-spacing: .02em; }
+.login-credit { margin-top: 6px; }
+
+.escudo { display:block; object-fit:contain; flex-shrink:0; }
+.escudo-login { width:96px; height:96px; margin-bottom:10px; }
+.escudo-side { width:34px; height:34px; }

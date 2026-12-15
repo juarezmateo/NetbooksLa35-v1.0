@@ -7,7 +7,7 @@ El respaldo es el archivo que descarga la aplicación con el botón
 
     {
       "app": "tet35-prestamos",
-      "version": "1.7.5",
+      "version": "1.0",
       "exportado": "...",
       "db": { "config": {...}, "docentes": [...], ... }
     }

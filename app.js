@@ -27,7 +27,7 @@
   var KEY_LOGIN = 'tet35_login_intentos_v1';
   var CLAVE_ADMIN_INICIAL = 'latzina2026';
   var POR_PAGINA = 12;
-  var VERSION = '1.7.5';
+  var VERSION = '1.0';
   var PLANTILLA_ASUNTO = 'Recordatorio de devolución de notebook – Escuela Técnica N.º 35';
   var PLANTILLA_CUERPO = 'Hola, {{docente}}:\n\n' +
     'Desde el Taller de Espacios Digitales de la Escuela Técnica N.º 35 le informamos que, según nuestros registros, todavía no figura la devolución de {{notebooks}}, retirada{{plural}} {{fecha_texto}}.\n\n' +
