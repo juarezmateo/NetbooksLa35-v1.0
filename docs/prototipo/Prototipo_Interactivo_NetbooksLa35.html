@@ -69,6 +69,18 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--oro);border-colo
 .hero p{margin:0;color:#ffe9c7;font-size:14px}
 .hero .chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
 .hero .chip{background:rgba(255,255,255,.12);border:1px solid rgba(242,193,78,.5);color:#fff;font-size:12px;padding:4px 10px;border-radius:20px}
+aside a{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.nav-badge{background:var(--oro);color:#171717;font-size:11px;font-weight:700;border-radius:20px;padding:0 7px;line-height:17px}
+aside a.activo .nav-badge{background:var(--rojo);color:#fff}
+tbody tr:nth-child(even){background:#fffdf7}tbody tr:hover{background:#fff7e6}
+#modal{position:fixed;inset:0;background:rgba(23,23,23,.45);display:none;place-items:center;z-index:60}
+#modal.abierto{display:grid}
+.modal-caja{background:#fff;border-radius:14px;padding:20px;max-width:380px;width:90%;box-shadow:0 20px 50px rgba(0,0,0,.3);border-top:4px solid var(--oro)}
+.modal-caja h3{margin:0 0 8px;color:var(--negro);font-size:16px}
+.modal-caja p{color:var(--gris);font-size:13.5px;margin:0 0 16px}
+.modal-acciones{display:flex;justify-content:flex-end;gap:8px}
+.vacio{text-align:center;color:var(--gris);padding:18px;font-size:13.5px}
+select.filtro{max-width:220px}
 </style>
 </head>
 <body>
@@ -77,14 +89,15 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--oro);border-colo
   <h1>NetbooksLa35</h1>
   <a href="#/inicio" data-r="inicio">Inicio</a>
   <a href="#/prestamo" data-r="prestamo">Registrar préstamo</a>
-  <a href="#/devoluciones" data-r="devoluciones">Devoluciones</a>
+  <a href="#/devoluciones" data-r="devoluciones">Devoluciones <span class="nav-badge" data-b="prestamos"></span></a>
   <a href="#/carros" data-r="carros">Carros y notebooks</a>
   <a href="#/docentes" data-r="docentes">Docentes</a>
-  <a href="#/danos" data-r="danos">Daños</a>
+  <a href="#/danos" data-r="danos">Daños <span class="nav-badge" data-b="danos"></span></a>
   <div class="muted" style="color:#c8d6e5;margin-top:18px">Datos de ejemplo guardados en localStorage.</div>
 </aside>
 <main id="vista"></main>
 <div id="toast"></div>
+<div id="modal"><div class="modal-caja" id="modal-caja"></div></div>
 <script>
 var CARROS=[13,14,19,20,21,22,24,25,26,27,28,29,30,31], ESPECIAL={30:32,31:32};
 var INVENTARIO=[];
@@ -102,6 +115,8 @@ function prestada(id){return S.prestamos.some(function(p){return p.notebookId===
 function disponible(){return INVENTARIO.filter(function(id){return !prestada(id);});}
 function uid(p){return p+'-'+Math.random().toString(36).slice(2,8);}
 function toast(t){var c=document.createElement('div');c.className='toast';c.textContent=t;document.getElementById('toast').appendChild(c);setTimeout(function(){c.remove();},2600);}
+function modal(titulo,texto,accion){document.getElementById('modal-caja').innerHTML='<h3>'+esc(titulo)+'</h3><p>'+esc(texto)+'</p><div class="modal-acciones"><button onclick="cerrarModal()">Cancelar</button><button class="primario" id="modal-ok">Aceptar</button></div>';document.getElementById('modal-ok').onclick=function(){cerrarModal();accion();};document.getElementById('modal').classList.add('abierto');}
+function cerrarModal(){document.getElementById('modal').classList.remove('abierto');}
 function docente(id){return S.docentes.find(function(d){return d.id===id;});}
 function pendiente(d){return d.estado!=='reparado';}
 
@@ -125,7 +140,7 @@ function inicio(){
     '<p class="muted" style="margin-top:10px">Esto es un prototipo: los datos viven solo en este navegador (localStorage), no en la base real.</p></div>' +
     '<div class="card"><button onclick="exportar()">Exportar datos (JSON)</button> <button class="peligro" onclick="reiniciar()">Reiniciar datos del prototipo</button></div>';
 }
-function reiniciar(){if(confirm('¿Borrar los datos guardados en localStorage?')){localStorage.removeItem(CLAVE);S=cargar();render();toast('Datos del prototipo reiniciados.');}}
+function reiniciar(){modal('Reiniciar datos','¿Borrar los datos guardados del prototipo y volver al estado inicial?',function(){localStorage.removeItem(CLAVE);S=cargar();render();toast('Datos del prototipo reiniciados.');});}
 
 function prestamo(){
   var opts=S.docentes.map(function(d){return '<option value="'+esc(d.id)+'">'+esc(d.nombre)+' · '+esc(d.curso)+'</option>';}).join('');
@@ -205,6 +220,10 @@ function render(){
   var r=ruta();
   document.getElementById('vista').innerHTML=(RUTAS[r]||inicio)();
   Array.from(document.querySelectorAll('aside a')).forEach(function(a){a.classList.toggle('activo',a.dataset.r===r);});
+  Array.from(document.querySelectorAll('[data-b]')).forEach(function(b){
+    var n=b.dataset.b==='danos'?S.danios.filter(pendiente).length:S.prestamos.length;
+    b.textContent=n||'';b.style.display=n?'':'none';
+  });
 }
 window.addEventListener('hashchange',render);
 render();
