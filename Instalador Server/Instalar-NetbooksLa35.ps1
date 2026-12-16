@@ -16,8 +16,9 @@
     Carpeta con el código del proyecto (debe contener server.py).
     Por defecto usa la carpeta del propio script.
 
-.PARAMETER SkipSeed
-    No carga los datos de demostración de las semillas MySQL.
+.PARAMETER ConDemo
+    Carga también los datos de demostración (préstamos de ejemplo).
+    Por defecto la instalación queda limpia, sin préstamos de ejemplo.
 
 .PARAMETER Port
     Puerto HTTP de la aplicación (por defecto 8052).
@@ -43,7 +44,7 @@
 [CmdletBinding()]
 param(
     [string]$SourceDir = "",
-    [switch]$SkipSeed,
+    [switch]$ConDemo,
     [int]$Port = 8052,
     [string]$InstallDir = "C:\Program Files\NetbooksLa35",
     [string]$MysqlRootPassword = "",
@@ -346,7 +347,7 @@ Write-Log "Archivo .env generado."
 Push-Location $InstallDir
 try {
     $argumentos = @((Join-Path $InstallDir "database\crear_base.py"))
-    if ($SkipSeed) { $argumentos += "--sin-demo" }
+    if (-not $ConDemo) { $argumentos += "--sin-demo" }
     & $Python @argumentos
     if ($LASTEXITCODE -ne 0) { throw "Falló la creación de la base (crear_base.py)." }
 } finally {
