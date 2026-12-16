@@ -3773,7 +3773,7 @@
 
   function exportarDanos() {
     var filas = (DB.danios || []).slice().sort(function (a, b) { return fechaDano(b) - fechaDano(a); });
-    var columnas = ['ID', 'Notebook', 'Nombre', 'Responsable', 'Categoría', 'Descripción', 'Estado', 'Reportado', 'Reparado', 'Anulado', 'Motivo anulación', 'Préstamo'];
+    var columnas = ['Número de serie', 'ID daño', 'Notebook', 'Nombre', 'Responsable', 'Categoría', 'Descripción', 'Estado', 'Reportado', 'Reparado', 'Anulado', 'Motivo anulación', 'Préstamo'];
     var escapar = function (valor) {
       var texto = String(valor === null || valor === undefined ? '' : valor).replace(/"/g, '""');
       return /[";\n\r]/.test(texto) ? '"' + texto + '"' : texto;
@@ -3781,7 +3781,7 @@
     var lineas = [columnas.join(';')].concat(filas.map(function (d) {
       var nb = getNotebook(d.notebookId);
       return [
-        d.id, d.notebookId || '', nb ? (nb.nombre || '') : '', responsableDano(d).nombre,
+        nb && nb.serie ? nb.serie : (d.notebookId || d.id), d.id, d.notebookId || '', nb ? (nb.nombre || '') : '', responsableDano(d).nombre,
         d.categoria ? etiquetaCategoriaDano(d.categoria) : '', d.descripcion || '',
         infoEstadoDano(d.estado).etiqueta, d.reportadoEn || '', d.reparadoEn || '',
         d.anuladoEn || '', d.motivoAnulacion || '', d.prestamoId || ''
@@ -4645,13 +4645,13 @@
       return (Number(a.carro) - Number(b.carro)) || (Number(a.numero) - Number(b.numero));
     }).map(function (nb) {
       var info = infoActualNotebook(nb);
-      return [esc(nb.id), esc(nombreCarro(nb.carro)), esc(nb.estado === 'prestada' ? 'Prestada' : 'Disponible'),
+      return [esc(nb.serie || nb.id), esc(nb.id), esc(nombreCarro(nb.carro)), esc(nb.estado === 'prestada' ? 'Prestada' : 'Disponible'),
         info ? esc(info.docente) : '—', info ? esc(info.curso) : '—'];
     });
     var inv = inventario();
     var cuerpo = '<h2>Inventario de notebooks</h2>' +
       '<p class="print-text">' + inv.total + ' equipos · ' + inv.disponibles + ' disponibles · ' + inv.prestadas + ' prestadas · ' + listaCarros().length + ' carros.</p>' +
-      tablaImpresion(['Notebook', 'Carro', 'Estado', 'Docente actual', 'Curso'], filas, 'compact');
+      tablaImpresion(['Número de serie', 'Notebook', 'Carro', 'Estado', 'Docente actual', 'Curso'], filas, 'compact');
     imprimirHTML(documentoImpresion('Inventario completo', inv.total + ' equipos', cuerpo));
   }
 
@@ -4660,10 +4660,11 @@
       return (Number(a.carro) - Number(b.carro)) || (Number(a.numero) - Number(b.numero));
     }).map(function (nb) {
       var info = infoActualNotebook(nb);
-      return [nb.id, nombreCarro(nb.carro), nb.estado === 'prestada' ? 'Prestada' : 'Disponible',
+      return [nb.serie || nb.id, nb.id, nb.nombre || '', nb.modelo || '', nombreCarro(nb.carro),
+        nb.estado === 'prestada' ? 'Prestada' : 'Disponible',
         info ? info.docente : '', info ? info.curso : '', info ? info.prestamo.id : ''];
     });
-    descargarCSV('inventario-notebooks', ['Notebook', 'Carro', 'Estado', 'Docente actual', 'Curso', 'Prestamo'], filas);
+    descargarCSV('inventario-notebooks', ['Número de serie', 'Notebook', 'Nombre', 'Modelo', 'Carro', 'Estado', 'Docente actual', 'Curso', 'Prestamo'], filas);
     toast('Se descargó el inventario completo en CSV.', 'success');
   }
 
