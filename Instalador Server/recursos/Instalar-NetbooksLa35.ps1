@@ -24,7 +24,7 @@
     Puerto HTTP de la aplicación (por defecto 8052).
 
 .PARAMETER InstallDir
-    Carpeta de instalación (por defecto C:\Program Files\NetbooksLa35).
+    Carpeta de instalación (por defecto, la carpeta de programas de Windows).
 
 .PARAMETER MysqlRootPassword
     Contraseña del usuario root de MySQL. Si está vacía se prueba sin contraseña.
@@ -46,7 +46,7 @@ param(
     [string]$SourceDir = "",
     [switch]$ConDemo,
     [int]$Port = 8052,
-    [string]$InstallDir = "C:\Program Files\NetbooksLa35",
+    [string]$InstallDir = (Join-Path $env:ProgramFiles "NetbooksLa35"),
     [string]$MysqlRootPassword = "",
     [string]$PythonInstaller = "",
     [string]$MysqlInstaller = ""
@@ -54,6 +54,10 @@ param(
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
+
+if (-not [Environment]::Is64BitOperatingSystem) {
+    throw "NetbooksLa35 necesita una versión de Windows de 64 bits; esta computadora tiene Windows de 32 bits."
+}
 
 # --------------------------------------------------------------------------
 # Constantes y registro
@@ -164,21 +168,29 @@ function Actualizar-Path {
     $env:Path = "$machine;$user"
 }
 
-function Buscar-Python {
-    # Primero las instalaciones para todos los usuarios: la tarea programada
-    # corre como SYSTEM y no puede usar Python de una carpeta de usuario.
-    $patrones = @(
-        "C:\Program Files\Python*\python.exe",
-        "C:\Program Files (x86)\Python*\python.exe"
-    )
-    foreach ($patron in $patrones) {
-        $encontrado = Get-ChildItem -Path $patron -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
-        if ($encontrado) { return $encontrado.FullName }
+function Get-Pythons {
+    # Todas las instalaciones de Python visibles, sin el alias de la Microsoft Store.
+    $lista = @()
+    foreach ($base in @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramW6432)) {
+        if (-not $base) { continue }
+        $lista += Get-ChildItem -Path (Join-Path $base "Python*\python.exe") -ErrorAction SilentlyContinue |
+            ForEach-Object { $_.FullName }
     }
-    # Se descarta el alias de la Microsoft Store (WindowsApps).
     $comando = Get-Command python.exe -ErrorAction SilentlyContinue
-    if ($comando -and $comando.Source -notlike "*\WindowsApps\*") { return $comando.Source }
-    return $null
+    if ($comando -and $comando.Source -notlike "*\WindowsApps\*") { $lista += $comando.Source }
+    return ($lista | Select-Object -Unique)
+}
+
+function Buscar-Python {
+    # Solo instalaciones para todos los usuarios: la tarea programada corre como
+    # SYSTEM y no conviene depender de un Python dentro de una carpeta de usuario.
+    $mejor = $null
+    $mejorVersion = [version]"0.0"
+    foreach ($candidato in (Get-Pythons | Where-Object { $_ -notlike "*\Users\*" })) {
+        $version = Version-Python $candidato
+        if ($version -gt $mejorVersion) { $mejor = $candidato; $mejorVersion = $version }
+    }
+    return $mejor
 }
 
 function Version-Python {
@@ -190,7 +202,7 @@ function Version-Python {
 }
 
 $Python = Buscar-Python
-if ((Version-Python $Python) -lt [version]"3.10" -or $Python -like "*\Users\*") {
+if ((Version-Python $Python) -lt [version]"3.10") {
     Write-Log "Falta Python 3.10+ para todos los usuarios. Instalando..." "WARN"
     if ($PythonInstaller -and (Test-Path $PythonInstaller)) {
         Start-Process -FilePath $PythonInstaller -ArgumentList "/quiet InstallAllUsers=1 PrependPath=1 Include_test=0" -Wait
@@ -213,14 +225,30 @@ Write-Log "Python: $Python (versión $VersionPython)"
 # --------------------------------------------------------------------------
 # 4. MySQL / MariaDB
 # --------------------------------------------------------------------------
+function Buscar-Xampp {
+    # XAMPP es portable: puede estar en cualquier unidad o carpeta.
+    $candidatos = @()
+    if ($env:XAMPP_HOME) { $candidatos += $env:XAMPP_HOME }
+    $candidatos += (Join-Path $env:SystemDrive "xampp")
+    foreach ($unidad in (Get-PSDrive -PSProvider FileSystem -ErrorAction SilentlyContinue)) {
+        if ($unidad.Root -match '^[A-Za-z]:\\$') { $candidatos += (Join-Path $unidad.Root "xampp") }
+    }
+    foreach ($carpeta in ($candidatos | Where-Object { $_ } | Select-Object -Unique)) {
+        if (Test-Path (Join-Path $carpeta "mysql\bin\mysqld.exe")) { return (Resolve-Path $carpeta).Path }
+    }
+    return $null
+}
+
+$Xampp = Buscar-Xampp
+if ($Xampp) { Write-Log "XAMPP encontrado en $Xampp" }
+
 function Encontrar-ClienteMysql {
     $comando = Get-Command mysql.exe -ErrorAction SilentlyContinue
     if ($comando) { return $comando.Source }
-    $candidatos = @(
-        "C:\xampp\mysql\bin\mysql.exe",
-        "C:\Program Files\MariaDB*\bin\mysql.exe",
-        "C:\Program Files\MySQL\MySQL Server*\bin\mysql.exe"
-    )
+    $candidatos = @()
+    if ($Xampp) { $candidatos += (Join-Path $Xampp "mysql\bin\mysql.exe") }
+    $candidatos += (Join-Path $env:ProgramFiles "MariaDB*\bin\mysql.exe")
+    $candidatos += (Join-Path $env:ProgramFiles "MySQL\MySQL Server*\bin\mysql.exe")
     foreach ($patron in $candidatos) {
         $encontrado = Get-ChildItem -Path $patron -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($encontrado) { return $encontrado.FullName }
@@ -262,10 +290,29 @@ function Iniciar-ServicioXampp {
     return (Puerto-Abierto $Puerto)
 }
 
-$null = Iniciar-ServicioXampp -Nombre "MySQL" -Exe "C:\xampp\mysql\bin\mysqld.exe" -Argumentos @("--defaults-file=C:\xampp\mysql\bin\my.ini", "--standalone") -Puerto 3306
-$null = Iniciar-ServicioXampp -Nombre "Apache" -Exe "C:\xampp\apache\bin\httpd.exe" -Puerto 80
+if ($Xampp) {
+    $myIni = Join-Path $Xampp "mysql\bin\my.ini"
+    $null = Iniciar-ServicioXampp -Nombre "MySQL" -Exe (Join-Path $Xampp "mysql\bin\mysqld.exe") -Argumentos @("--defaults-file=`"$myIni`"", "--standalone") -Puerto 3306
+    $null = Iniciar-ServicioXampp -Nombre "Apache" -Exe (Join-Path $Xampp "apache\bin\httpd.exe") -Puerto 80
+}
 
 if (-not (Base-Mysql-Corriendo)) {
+    # Si hay un servicio de MySQL/MariaDB instalado pero detenido, se intenta arrancar.
+    foreach ($servicio in (Get-Service -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "mysql|mariadb" })) {
+        Write-Log "Iniciando el servicio $($servicio.Name)..."
+        try { Start-Service -Name $servicio.Name } catch { Write-Log "No se pudo iniciar $($servicio.Name): $($_.Exception.Message)" "WARN" }
+    }
+    for ($i = 0; $i -lt 30 -and -not (Base-Mysql-Corriendo); $i++) { Start-Sleep -Seconds 2 }
+}
+
+if (-not (Base-Mysql-Corriendo)) {
+    $servicioMysql = Get-Service -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "mysql|mariadb" }
+    if ($servicioMysql) {
+        throw "MySQL/MariaDB está instalado como servicio ($($servicioMysql.Name)) pero no arranca. Revisalo en services.msc y volvé a ejecutar el instalador."
+    }
+    if ($Xampp) {
+        throw "XAMPP está en $Xampp pero su MySQL no arrancó. Abrilo desde el panel de XAMPP, revisá que el puerto 3306 esté libre y volvé a intentar."
+    }
     Write-Log "MySQL/MariaDB no está corriendo." "WARN"
     if ($MysqlInstaller -and (Test-Path $MysqlInstaller)) {
         Write-Log "Instalando MySQL/MariaDB desde $MysqlInstaller..."
@@ -288,6 +335,12 @@ if (-not (Base-Mysql-Corriendo)) {
         Write-Log "Instalando MariaDB 10.11.9..."
         $proceso = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn PASSWORD=`"$MysqlRootPassword`" ALLOWREMOTEROOTACCESS=0 UTF8=1" -Wait -PassThru
         if ($proceso.ExitCode -notin 0, 3010) { throw "La instalación de MariaDB falló (código $($proceso.ExitCode))." }
+    }
+    # El MSI puede dejar el servicio detenido: se arranca y se espera.
+    foreach ($servicio in (Get-Service -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "mysql|mariadb" })) {
+        if ($servicio.Status -ne "Running") {
+            try { Start-Service -Name $servicio.Name } catch { Write-Log "No se pudo iniciar $($servicio.Name): $($_.Exception.Message)" "WARN" }
+        }
     }
     for ($i = 0; $i -lt 60 -and -not (Base-Mysql-Corriendo); $i++) { Start-Sleep -Seconds 2 }
 }
@@ -350,9 +403,13 @@ Write-Log "Base netbooksla35 y usuario netbooks listos."
 # --------------------------------------------------------------------------
 if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
     Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    Disable-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue | Out-Null
 }
 $procesos = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine -like "*$InstallDir*server.py*" }
 foreach ($p in $procesos) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+if (Puerto-Abierto $Port) {
+    throw "El puerto $Port ya está en uso (¿otra copia de NetbooksLa35 abierta?). Cerrala y volvé a intentar, o instalá con -Port <otro puerto>."
+}
 
 New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
 robocopy $Origen $InstallDir /E /XD "__pycache__" ".git" ".vercel" ".local" /XF ".env" "*.pyc" /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
@@ -419,7 +476,21 @@ Write-Log "Esquema, migraciones y datos iniciales aplicados."
 # --------------------------------------------------------------------------
 # 10. Arranque automático (Tarea Programada)
 # --------------------------------------------------------------------------
-$cmdLauncher = "@echo off`r`nset PYTHONNOUSERSITE=1`r`ncd /d `"$InstallDir`"`r`n`"$Python`" server.py --host 0.0.0.0 --port $Port >> `"$LogDir\app.log`" 2>&1`r`n"
+$cmdLauncher = @"
+@echo off
+set PYTHONNOUSERSITE=1
+cd /d "$InstallDir"
+set ESPERA=0
+:esperar_mysql
+powershell -NoProfile -Command "try { `$c = New-Object Net.Sockets.TcpClient; `$c.Connect('127.0.0.1', 3306); `$c.Close(); exit 0 } catch { exit 1 }"
+if not errorlevel 1 goto mysql_listo
+set /a ESPERA+=1
+if %ESPERA% GEQ 60 goto mysql_listo
+timeout /t 2 /nobreak >nul
+goto esperar_mysql
+:mysql_listo
+"$Python" server.py --host 0.0.0.0 --port $Port >> "$LogDir\app.log" 2>&1
+"@
 [System.IO.File]::WriteAllText($LauncherFile, $cmdLauncher, [System.Text.Encoding]::ASCII)
 
 $accion = New-ScheduledTaskAction -Execute "cmd.exe" -Argument "/c `"$LauncherFile`"" -WorkingDirectory $InstallDir
@@ -430,10 +501,13 @@ Register-ScheduledTask -TaskName $TaskName -Action $accion -Trigger $disparador 
 Start-ScheduledTask -TaskName $TaskName
 Write-Log "Tarea programada '$TaskName' creada (inicio automático al arrancar Windows) y ejecutada."
 
-if (Test-Path "C:\xampp\mysql\bin\mysqld.exe") {
+if ($Xampp) {
     $TaskNameXampp = "$TaskName-XAMPP"
     $LauncherXampp = Join-Path $DataDir "iniciar-xampp.ps1"
-    $cmdXampp = "Start-Process -WindowStyle Hidden -FilePath 'C:\xampp\mysql\bin\mysqld.exe' -ArgumentList '--defaults-file=C:\xampp\mysql\bin\my.ini','--standalone'`r`nif (Test-Path 'C:\xampp\apache\bin\httpd.exe') { Start-Process -WindowStyle Hidden -FilePath 'C:\xampp\apache\bin\httpd.exe' }`r`n"
+    $mysqldXampp = Join-Path $Xampp "mysql\bin\mysqld.exe"
+    $myIniXampp = Join-Path $Xampp "mysql\bin\my.ini"
+    $httpdXampp = Join-Path $Xampp "apache\bin\httpd.exe"
+    $cmdXampp = "Start-Process -WindowStyle Hidden -FilePath '$mysqldXampp' -ArgumentList '--defaults-file=$myIniXampp','--standalone'`r`nif (Test-Path '$httpdXampp') { Start-Process -WindowStyle Hidden -FilePath '$httpdXampp' }`r`n"
     [System.IO.File]::WriteAllText($LauncherXampp, $cmdXampp, [System.Text.Encoding]::ASCII)
     $accionXampp = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$LauncherXampp`""
     Register-ScheduledTask -TaskName $TaskNameXampp -Action $accionXampp -Trigger (New-ScheduledTaskTrigger -AtStartup) -Principal $principalTarea -Settings $configuracion -Description "MySQL y Apache de XAMPP para NetbooksLa35" -Force | Out-Null
@@ -464,7 +538,7 @@ for ($i = 1; $i -le 30; $i++) {
     Start-Sleep -Seconds 2
     try {
         $respuesta = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/api/estado" -UseBasicParsing -TimeoutSec 5
-        if ($respuesta.StatusCode -eq 200) { $ok = $true; break }
+        if ($respuesta.StatusCode -eq 200 -and $respuesta.Content -match '"ok"\s*:\s*true') { $ok = $true; break }
     } catch { }
 }
 if (-not $ok) {
