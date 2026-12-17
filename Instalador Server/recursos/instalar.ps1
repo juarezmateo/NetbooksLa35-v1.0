@@ -14,7 +14,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $instalador = Join-Path $PSScriptRoot 'Instalar-NetbooksLa35.ps1'
-$raizApp = Split-Path $PSScriptRoot -Parent
+$raizApp = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 
 if (-not (Test-Path $instalador)) {
     throw "No se encontró el instalador: $instalador"

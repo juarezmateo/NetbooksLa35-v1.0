@@ -122,6 +122,40 @@ $Origen = Resolve-SourceDir $SourceDir
 Write-Log "Código fuente: $Origen"
 
 # --------------------------------------------------------------------------
+# Accesos directos: se crean al principio para que existan aunque falle
+# un paso posterior. Escritorio público (todas las cuentas), escritorio del
+# usuario que instala y menú Inicio.
+# --------------------------------------------------------------------------
+function Crear-AccesosDirectos {
+    param([int]$Puerto)
+    $url = "http://localhost:$Puerto/"
+    $destinos = @(
+        [Environment]::GetFolderPath("CommonDesktopDirectory"),
+        [Environment]::GetFolderPath("Desktop"),
+        (Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs")
+    ) | Where-Object { $_ } | Select-Object -Unique
+    foreach ($carpeta in $destinos) {
+        try {
+            if (-not (Test-Path $carpeta)) { New-Item -ItemType Directory -Path $carpeta -Force | Out-Null }
+            $archivo = Join-Path $carpeta "NetbooksLa35.url"
+            Set-Content -Path $archivo -Value "[InternetShortcut]`r`nURL=$url`r`n" -Encoding ASCII
+            Write-Log "Acceso directo creado: $archivo"
+        } catch {
+            Write-Log "No se pudo crear el acceso directo en ${carpeta}: $($_.Exception.Message)" "WARN"
+        }
+    }
+}
+Crear-AccesosDirectos -Puerto $Port
+
+Write-Host ""
+Write-Host "================== DÓNDE QUEDA LA APP ==================" -ForegroundColor Cyan
+Write-Host " Carpeta de la app : $InstallDir"
+Write-Host " Página            : http://localhost:$Port/"
+Write-Host " Acceso directo    : $([Environment]::GetFolderPath('CommonDesktopDirectory'))\NetbooksLa35.url"
+Write-Host "========================================================" -ForegroundColor Cyan
+Write-Host ""
+
+# --------------------------------------------------------------------------
 # 3. Python
 # --------------------------------------------------------------------------
 function Actualizar-Path {
@@ -131,20 +165,19 @@ function Actualizar-Path {
 }
 
 function Buscar-Python {
-    # Se descarta el alias de la Microsoft Store (WindowsApps): es por usuario y
-    # la tarea programada corre como SYSTEM, donde ese alias no funciona.
-    $comando = Get-Command python.exe -ErrorAction SilentlyContinue
-    if ($comando -and $comando.Source -notlike "*\WindowsApps\*") { return $comando.Source }
+    # Primero las instalaciones para todos los usuarios: la tarea programada
+    # corre como SYSTEM y no puede usar Python de una carpeta de usuario.
     $patrones = @(
         "C:\Program Files\Python*\python.exe",
-        "C:\Program Files (x86)\Python*\python.exe",
-        (Join-Path $env:LOCALAPPDATA "Programs\Python\Python*\python.exe"),
-        (Join-Path $env:LOCALAPPDATA "Python\pythoncore-*\python.exe")
+        "C:\Program Files (x86)\Python*\python.exe"
     )
     foreach ($patron in $patrones) {
         $encontrado = Get-ChildItem -Path $patron -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
         if ($encontrado) { return $encontrado.FullName }
     }
+    # Se descarta el alias de la Microsoft Store (WindowsApps).
+    $comando = Get-Command python.exe -ErrorAction SilentlyContinue
+    if ($comando -and $comando.Source -notlike "*\WindowsApps\*") { return $comando.Source }
     return $null
 }
 
@@ -157,19 +190,20 @@ function Version-Python {
 }
 
 $Python = Buscar-Python
-if ((Version-Python $Python) -lt [version]"3.10") {
-    Write-Log "Python 3.10 o superior no encontrado. Instalando..." "WARN"
+if ((Version-Python $Python) -lt [version]"3.10" -or $Python -like "*\Users\*") {
+    Write-Log "Falta Python 3.10+ para todos los usuarios. Instalando..." "WARN"
     if ($PythonInstaller -and (Test-Path $PythonInstaller)) {
         Start-Process -FilePath $PythonInstaller -ArgumentList "/quiet InstallAllUsers=1 PrependPath=1 Include_test=0" -Wait
     } elseif (Get-Command winget -ErrorAction SilentlyContinue) {
-        $busqueda = & winget search --query "Python 3.12" --source winget --accept-source-agreements 2>&1 | Out-String
-        $id = ($busqueda -split "`r?`n" | ForEach-Object { if ($_ -match "(Python\.Python\.3\.\d+)") { $matches[1] } } | Select-Object -First 1)
-        if (-not $id) { throw "No se encontró un paquete de Python en winget. Instalá Python 3.10+ manualmente o pasá -PythonInstaller." }
-        & winget install --id $id -e --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
-        Actualizar-Path
+        & winget install --id Python.Python.3.12 -e --scope machine --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
     } else {
-        throw "Falta Python 3.10 o superior y no hay winget. Instalalo manualmente o pasá -PythonInstaller con el instalador oficial."
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $descarga = Join-Path $env:TEMP "python-3.12.7-amd64.exe"
+        Write-Log "Descargando Python 3.12.7 desde python.org..."
+        Invoke-WebRequest -Uri "https://www.python.org/ftp/python/3.12.7/python-3.12.7-amd64.exe" -OutFile $descarga -UseBasicParsing
+        Start-Process -FilePath $descarga -ArgumentList "/quiet InstallAllUsers=1 PrependPath=1 Include_test=0" -Wait
     }
+    Actualizar-Path
     $Python = Buscar-Python
 }
 $VersionPython = Version-Python $Python
@@ -212,21 +246,48 @@ function Base-Mysql-Corriendo {
     return [bool]$servicio
 }
 
+function Iniciar-ServicioXampp {
+    param([string]$Nombre, [string]$Exe, [string[]]$Argumentos = @(), [int]$Puerto)
+    if (-not (Test-Path $Exe)) { return $false }
+    if (Puerto-Abierto $Puerto) { Write-Log "$Nombre ya está corriendo (puerto $Puerto)."; return $true }
+    Write-Log "Iniciando $Nombre de XAMPP: $Exe"
+    if ($Argumentos.Count -gt 0) {
+        Start-Process -FilePath $Exe -ArgumentList $Argumentos -WindowStyle Hidden | Out-Null
+    } else {
+        Start-Process -FilePath $Exe -WindowStyle Hidden | Out-Null
+    }
+    for ($i = 0; $i -lt 15 -and -not (Puerto-Abierto $Puerto); $i++) { Start-Sleep -Seconds 1 }
+    if (Puerto-Abierto $Puerto) { Write-Log "$Nombre quedó escuchando en el puerto $Puerto." }
+    else { Write-Log "$Nombre no respondió en el puerto $Puerto." "WARN" }
+    return (Puerto-Abierto $Puerto)
+}
+
+$null = Iniciar-ServicioXampp -Nombre "MySQL" -Exe "C:\xampp\mysql\bin\mysqld.exe" -Argumentos @("--defaults-file=C:\xampp\mysql\bin\my.ini", "--standalone") -Puerto 3306
+$null = Iniciar-ServicioXampp -Nombre "Apache" -Exe "C:\xampp\apache\bin\httpd.exe" -Puerto 80
+
 if (-not (Base-Mysql-Corriendo)) {
-    Write-Log "MySQL/MariaDB no está corriendo. Intentando instalarlo..." "WARN"
+    Write-Log "MySQL/MariaDB no está corriendo." "WARN"
     if ($MysqlInstaller -and (Test-Path $MysqlInstaller)) {
+        Write-Log "Instalando MySQL/MariaDB desde $MysqlInstaller..."
         if ($MysqlInstaller -like "*.msi") {
             Start-Process msiexec.exe -ArgumentList "/i `"$MysqlInstaller`" /qn" -Wait
         } else {
             Start-Process -FilePath $MysqlInstaller -ArgumentList "/S" -Wait
         }
-    } elseif (Get-Command winget -ErrorAction SilentlyContinue) {
-        $busqueda = & winget search --query "MariaDB" --source winget --accept-source-agreements 2>&1 | Out-String
-        $id = ($busqueda -split "`r?`n" | ForEach-Object { if ($_ -match "(MariaDB\.[A-Za-z]+)") { $matches[1] } } | Select-Object -First 1)
-        if (-not $id) { throw "No se encontró MariaDB en winget. Instalá MySQL/MariaDB manualmente o pasá -MysqlInstaller." }
-        & winget install --id $id -e --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
     } else {
-        throw "No hay MySQL/MariaDB corriendo y no hay winget. Instalalo manualmente o pasá -MysqlInstaller con el MSI."
+        # MariaDB 10.11 LTS (versión estable y ampliamente usada), sin depender de winget.
+        if (-not $MysqlRootPassword) {
+            $MysqlRootPassword = New-Secreto 24
+            [System.IO.File]::WriteAllText((Join-Path $DataDir "mysql-root.txt"), $MysqlRootPassword, [System.Text.Encoding]::ASCII)
+            Write-Log "Se generó la contraseña de root de MariaDB en $DataDir\mysql-root.txt"
+        }
+        $msi = Join-Path $env:TEMP "mariadb-10.11.9-winx64.msi"
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        Write-Log "Descargando MariaDB 10.11.9 (puede tardar unos minutos)..."
+        Invoke-WebRequest -Uri "https://archive.mariadb.org/mariadb-10.11.9/winx64-packages/mariadb-10.11.9-winx64.msi" -OutFile $msi -UseBasicParsing
+        Write-Log "Instalando MariaDB 10.11.9..."
+        $proceso = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn PASSWORD=`"$MysqlRootPassword`" ALLOWREMOTEROOTACCESS=0 UTF8=1" -Wait -PassThru
+        if ($proceso.ExitCode -notin 0, 3010) { throw "La instalación de MariaDB falló (código $($proceso.ExitCode))." }
     }
     for ($i = 0; $i -lt 60 -and -not (Base-Mysql-Corriendo); $i++) { Start-Sleep -Seconds 2 }
 }
@@ -369,6 +430,17 @@ Register-ScheduledTask -TaskName $TaskName -Action $accion -Trigger $disparador 
 Start-ScheduledTask -TaskName $TaskName
 Write-Log "Tarea programada '$TaskName' creada (inicio automático al arrancar Windows) y ejecutada."
 
+if (Test-Path "C:\xampp\mysql\bin\mysqld.exe") {
+    $TaskNameXampp = "$TaskName-XAMPP"
+    $LauncherXampp = Join-Path $DataDir "iniciar-xampp.ps1"
+    $cmdXampp = "Start-Process -WindowStyle Hidden -FilePath 'C:\xampp\mysql\bin\mysqld.exe' -ArgumentList '--defaults-file=C:\xampp\mysql\bin\my.ini','--standalone'`r`nif (Test-Path 'C:\xampp\apache\bin\httpd.exe') { Start-Process -WindowStyle Hidden -FilePath 'C:\xampp\apache\bin\httpd.exe' }`r`n"
+    [System.IO.File]::WriteAllText($LauncherXampp, $cmdXampp, [System.Text.Encoding]::ASCII)
+    $accionXampp = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$LauncherXampp`""
+    Register-ScheduledTask -TaskName $TaskNameXampp -Action $accionXampp -Trigger (New-ScheduledTaskTrigger -AtStartup) -Principal $principalTarea -Settings $configuracion -Description "MySQL y Apache de XAMPP para NetbooksLa35" -Force | Out-Null
+    Start-ScheduledTask -TaskName $TaskNameXampp
+    Write-Log "Tarea '$TaskNameXampp' creada (MySQL y Apache al iniciar Windows)."
+}
+
 # --------------------------------------------------------------------------
 # 11. Firewall
 # --------------------------------------------------------------------------
@@ -382,24 +454,6 @@ try {
     }
 } catch {
     Write-Log "No se pudo crear la regla de firewall: $($_.Exception.Message)" "WARN"
-}
-
-# --------------------------------------------------------------------------
-# 12. Accesos directos
-# --------------------------------------------------------------------------
-try {
-    $url = "http://localhost:$Port/"
-    $shell = New-Object -ComObject WScript.Shell
-    foreach ($carpeta in @([Environment]::GetFolderPath("CommonDesktopDirectory"), (Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs"))) {
-        if (-not (Test-Path $carpeta)) { continue }
-        $lnk = $shell.CreateShortcut((Join-Path $carpeta "NetbooksLa35.lnk"))
-        $lnk.TargetPath = $url
-        $lnk.Description = "Abrir NetbooksLa35"
-        $lnk.Save()
-    }
-    Write-Log "Accesos directos creados."
-} catch {
-    Write-Log "No se pudieron crear los accesos directos: $($_.Exception.Message)" "WARN"
 }
 
 # --------------------------------------------------------------------------
@@ -424,6 +478,8 @@ Write-Host ""
 Write-Host "================== INSTALACIÓN COMPLETA =================="
 Write-Host " Instalación : $InstallDir"
 Write-Host " Log         : $LogFile"
+Write-Host " Página      : http://localhost:$Port/  (abrila en el navegador)"
+Write-Host " Escritorio  : $([Environment]::GetFolderPath('Desktop'))\NetbooksLa35.url"
 Write-Host " URL local   : http://localhost:$Port/"
 if ($ip) { Write-Host " URL LAN     : http://${ip}:$Port/" }
 Write-Host " Servicio    : Tarea programada '$TaskName' (inicio automático)"

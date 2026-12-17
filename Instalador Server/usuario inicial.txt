@@ -1,0 +1,7 @@
+iniciar sesion 
+
+usuario: admin
+contrasña: latzina2026
+
+La contraseña se debe  cambiar en el apartado de configuracion dentro
+del panel general.

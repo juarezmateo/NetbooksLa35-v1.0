@@ -1,7 +1,0 @@
-login
-
-user: admin
-password: latzina2026
-
-La contraseña se puede cambiar en el apartado de configuracion dentro
-del panel general.
