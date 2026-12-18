@@ -311,7 +311,14 @@ if (-not (Base-Mysql-Corriendo)) {
         throw "MySQL/MariaDB está instalado como servicio ($($servicioMysql.Name)) pero no arranca. Revisalo en services.msc y volvé a ejecutar el instalador."
     }
     if ($Xampp) {
-        throw "XAMPP está en $Xampp pero su MySQL no arrancó. Abrilo desde el panel de XAMPP, revisá que el puerto 3306 esté libre y volvé a intentar."
+        $mensajeXampp = "XAMPP está en $Xampp pero su MySQL no arrancó. Abrilo desde el panel de XAMPP, revisá que el puerto 3306 esté libre y volvé a intentar."
+        $errorMysql = Join-Path $Xampp "mysql\data\mysql_error.log"
+        if (Test-Path $errorMysql) {
+            $ultimas = (Get-Content $errorMysql -Tail 40 |
+                Where-Object { $_ -match '\[ERROR\]' } | Select-Object -Last 3) -join ' | '
+            if ($ultimas) { $mensajeXampp += "`nÚltimo error de MySQL: $ultimas" }
+        }
+        throw $mensajeXampp
     }
     Write-Log "MySQL/MariaDB no está corriendo." "WARN"
     if ($MysqlInstaller -and (Test-Path $MysqlInstaller)) {
